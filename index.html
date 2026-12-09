@@ -19,20 +19,22 @@
  padding: 10px 14px; background: #1f2937; border-bottom: 1px solid #374151;
  padding-top: max(10px, env(safe-area-inset-top)); flex-wrap: wrap;
  }
- .mode-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+ .mode-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
  button {
  background: #374151; color: #fff; border: none; border-radius: 8px;
  padding: 8px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
  }
  button.active { background: #2563eb; }
  button.angle-active { background: #d97706; }
- button.yellow-btn { background: #eab308; color: #111827; }
  button.primary { background: #059669; }
  main {
  flex: 1; position: relative; display: flex; justify-content: center; align-items: center;
- overflow: hidden; background: #000;
+ overflow: hidden; background: #000; min-height: 0;
  }
- canvas { max-width: 100%; max-height: 100%; touch-action: none; }
+ canvas {
+ width: 100%; height: 100%; max-width: 100%; max-height: 100%;
+ object-fit: contain; touch-action: none; display: block;
+ }
  #cameraView {
  position: absolute; inset: 0; background: #000; display: none;
  flex-direction: column; justify-content: center; align-items: center; z-index: 20;
@@ -49,7 +51,7 @@
  padding: 10px 12px; background: #1f2937; border-top: 1px solid #374151;
  padding-bottom: max(10px, env(safe-area-inset-bottom));
  }
- .hint { font-size: 12px; color: #fde047; width: 100%; text-align: center; margin-bottom: 2px; }
+ .hint { font-size: 12px; color: #9ca3af; width: 100%; text-align: center; margin-bottom: 2px; }
  #compareModal {
  position: absolute; inset: 0; background: #111827; z-index: 30;
  display: none; flex-direction: column; padding: 16px;
@@ -104,13 +106,10 @@
 </main>
 
 <footer>
- <div class="hint" id="hintText">黄色の水平線をドラッグして上下に移動できます</div>
+ <div class="hint" id="hintText">後ろ向き：黄色い横線を上下にドラッグして移動、線端の白丸で角度変更</div>
  <button onclick="startCamera()">カメラ撮影</button>
  <button onclick="document.getElementById('fileInput').click()">写真読込</button>
  <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="loadFile(event)" />
- <button class="yellow-btn" onclick="addYellowLine()">＋黄線追加</button>
- <button onclick="deleteSelectedYellowLine()">黄線削除</button>
- <button onclick="clearYellowLines()">黄線クリア</button>
  <button onclick="resetLines()">線リセット</button>
  <button class="primary" onclick="saveAsBefore()">Before登録</button>
  <button class="primary" onclick="saveAsAfter()">After登録</button>
@@ -145,6 +144,8 @@
  let angleToolEnabled = false;
  let bgImage = null;
  let draggingPoint = null;
+ let draggingYellowLine = null; // 'shoulder' | 'pelvis'
+ let yellowDragOffsetY = 0;
  let stream = null;
  let facingMode = 'environment';
  let beforeDataUrl = null;
@@ -154,14 +155,6 @@
  const H = 1200;
  canvas.width = W;
  canvas.height = H;
-
- // 上下に動かせる黄色い水平線リスト
- let yellowLines = [
- { id: 1, y: H * 0.40 }
- ];
- let selectedYellowId = yellowLines[0].id;
- let draggingYellowId = null;
- let yellowDragOffsetY = 0;
 
  let state = {
  rear: {
@@ -211,96 +204,11 @@
  }
 
  function updateHint() {
- const selected = yellowLines.find(l => l.id === selectedYellowId);
- const yellowInfo = selected
- ? `黄線（上から${((selected.y / H) * 100).toFixed(1)}%）を上下にドラッグ移動可`
- : '黄線はなし（「＋黄線追加」で追加可）';
- const extra = angleToolEnabled ? ' ／ 3点（A-B-C）計測中' : '';
- document.getElementById('hintText').textContent = `${yellowInfo}${extra}`;
- }
-
- function addYellowLine() {
- const id = Date.now() + Math.random();
- const newY = H * 0.5;
- yellowLines.push({ id, y: newY });
- selectedYellowId = id;
- updateHint();
- draw();
- }
-
- function deleteSelectedYellowLine() {
- if (selectedYellowId === null) return;
- yellowLines = yellowLines.filter(l => l.id !== selectedYellowId);
- selectedYellowId = yellowLines.length ? yellowLines[yellowLines.length - 1].id : null;
- updateHint();
- draw();
- }
-
- function clearYellowLines() {
- yellowLines = [];
- selectedYellowId = null;
- updateHint();
- draw();
- }
-
- function findHitYellowLine(yPos) {
- const threshold = 34; // 指でも掴みやすい当たり判定（上下34px）
- let closest = null;
- let minDist = Infinity;
- for (const line of yellowLines) {
- const dist = Math.abs(line.y - yPos);
- if (dist <= threshold && dist < minDist) {
- minDist = dist;
- closest = line;
- }
- }
- return closest;
- }
-
- function drawYellowLines(hideHandles = false) {
- for (const line of yellowLines) {
- const isSelected = line.id === selectedYellowId;
- ctx.save();
-
- ctx.beginPath();
- ctx.moveTo(0, line.y);
- ctx.lineTo(W, line.y);
- ctx.strokeStyle = isSelected ? '#facc15' : 'rgba(250, 204, 21, 0.75)';
- ctx.lineWidth = isSelected ? 6 : 4;
- if (!isSelected) {
- ctx.setLineDash([12, 8]);
- }
- ctx.stroke();
-
- if (!hideHandles && isSelected) {
- // 左右端に上下移動用の黄色丸ハンドルを描画
- ctx.fillStyle = '#facc15';
- ctx.strokeStyle = '#111827';
- ctx.lineWidth = 3;
- ctx.beginPath();
- ctx.arc(36, line.y, 13, 0, Math.PI * 2);
- ctx.fill();
- ctx.stroke();
-
- ctx.beginPath();
- ctx.arc(W - 36, line.y, 13, 0, Math.PI * 2);
- ctx.fill();
- ctx.stroke();
-
- // 上から何%かを表示
- const pct = ((line.y / H) * 100).toFixed(1);
- ctx.font = 'bold 22px sans-serif';
- ctx.textAlign = 'left';
- const label = `黄線 ${pct}%`;
- ctx.lineWidth = 5;
- ctx.strokeStyle = 'rgba(0,0,0,0.85)';
- ctx.strokeText(label, 60, line.y - 12);
- ctx.fillStyle = '#fef08a';
- ctx.fillText(label, 60, line.y - 12);
- }
-
- ctx.restore();
- }
+ const base = mode === 'rear'
+ ? '後ろ向き：黄色い横線を上下にドラッグして移動、線端の白丸で角度変更'
+ : '横向き：骨盤線端で前後傾、5ポイントでアライメント計測';
+ const extra = angleToolEnabled ? ' ／ 3点（A-B-C）で頂点Bの角度を計測中' : '';
+ document.getElementById('hintText').textContent = base + extra;
  }
 
  function resetLines() {
@@ -318,10 +226,34 @@
  b: { x: W * 0.50, y: H * 0.50 },
  c: { x: W * 0.65, y: H * 0.38 }
  };
- yellowLines = [{ id: Date.now(), y: H * 0.40 }];
- selectedYellowId = yellowLines[0].id;
- updateHint();
  draw();
+ }
+
+ // 後ろ向きモードの黄色い横線上のY座標を計算
+ function getRearYellowLineY(lineType, x) {
+ const r = state.rear;
+ const baseY = lineType === 'shoulder' ? r.shoulderY : r.pelvisY;
+ const angleDeg = lineType === 'shoulder' ? r.shoulderAngle : r.pelvisAngle;
+ const rad = angleDeg * Math.PI / 180;
+ return baseY + Math.tan(rad) * (x - r.centerX);
+ }
+
+ // 後ろ向きモードの黄色い横線に指・マウスが触れたか判定
+ function hitTestRearYellowLine(pos) {
+ if (mode !== 'rear') return null;
+ const threshold = 32;
+ const shoulderYAtX = getRearYellowLineY('shoulder', pos.x);
+ const pelvisYAtX = getRearYellowLineY('pelvis', pos.x);
+ const distS = Math.abs(pos.y - shoulderYAtX);
+ const distP = Math.abs(pos.y - pelvisYAtX);
+
+ if (distS <= threshold && distS <= distP) {
+ return { type: 'shoulder', offsetY: pos.y - state.rear.shoulderY };
+ }
+ if (distP <= threshold) {
+ return { type: 'pelvis', offsetY: pos.y - state.rear.pelvisY };
+ }
+ return null;
  }
 
  function getHandles() {
@@ -374,280 +306,4 @@
  const ih = bgImage.height * scale;
  ctx.fillStyle = '#000';
  ctx.fillRect(0, 0, W, H);
- ctx.drawImage(bgImage, (W - iw) / 2, (H - ih) / 2, iw, ih);
- } else {
- ctx.fillStyle = '#f3f4f6';
- ctx.fillRect(0, 0, W, H);
- ctx.strokeStyle = '#d1d5db';
- ctx.lineWidth = 1;
- for (let x = 100; x < W - 100; x += 35) {
- ctx.beginPath(); ctx.moveTo(x, 120); ctx.lineTo(x, H - 120); ctx.stroke();
- }
- for (let y = 120; y < H - 120; y += 35) {
- ctx.beginPath(); ctx.moveTo(100, y); ctx.lineTo(W - 100, y); ctx.stroke();
- }
- ctx.fillStyle = '#6b7280';
- ctx.font = 'bold 28px sans-serif';
- ctx.textAlign = 'center';
- ctx.fillText('「カメラ撮影」または「写真読込」を選択', W / 2, H / 2);
- }
-
- // 日付バッジ
- ctx.fillStyle = '#fde047';
- ctx.fillRect(W - 220, 40, 180, 44);
- ctx.fillStyle = '#111827';
- ctx.font = 'bold 24px sans-serif';
- ctx.textAlign = 'center';
- ctx.fillText(getTodayString(), W - 130, 70);
-
- if (mode === 'rear') {
- drawRearOverlay();
- } else {
- drawSideOverlay();
- }
-
- // 上下移動できる黄色い水平線を描画
- drawYellowLines(hideHandles);
-
- if (angleToolEnabled) {
- drawThreePointAngle();
- }
-
- if (!hideHandles) {
- const handles = getHandles();
- handles.forEach(h => {
- const isTp = h.id.startsWith('tp_');
- ctx.beginPath();
- ctx.arc(h.x, h.y, 16, 0, Math.PI * 2);
- ctx.fillStyle = isTp ? 'rgba(251, 146, 60, 0.95)' : 'rgba(255, 255, 255, 0.9)';
- ctx.fill();
- ctx.lineWidth = 3;
- ctx.strokeStyle = '#111827';
- ctx.stroke();
-
- if (isTp) {
- const label = h.id === 'tp_a' ? 'A' : h.id === 'tp_b' ? 'B' : 'C';
- ctx.fillStyle = '#111827';
- ctx.font = 'bold 18px sans-serif';
- ctx.textAlign = 'center';
- ctx.textBaseline = 'middle';
- ctx.fillText(label, h.x, h.y);
- ctx.textBaseline = 'alphabetic';
- }
- });
- }
- }
-
- function drawRearOverlay() {
- const r = state.rear;
- ctx.strokeStyle = '#0ea5e9';
- ctx.lineWidth = 5;
- ctx.beginPath(); ctx.moveTo(r.centerX, 0); ctx.lineTo(r.centerX, H); ctx.stroke();
- ctx.beginPath(); ctx.moveTo(0, r.shoulderY); ctx.lineTo(W, r.shoulderY); ctx.stroke();
- ctx.beginPath(); ctx.moveTo(0, r.pelvisY); ctx.lineTo(W, r.pelvisY); ctx.stroke();
-
- drawTiltedLine(r.centerX, r.shoulderY, r.shoulderAngle, '#facc15');
- drawTiltedLine(r.centerX, r.pelvisY, r.pelvisAngle, '#facc15');
- }
-
- function drawTiltedLine(cx, cy, angleDeg, color) {
- const rad = angleDeg * Math.PI / 180;
- const len = W * 1.2;
- ctx.strokeStyle = color;
- ctx.lineWidth = 6;
- ctx.beginPath();
- ctx.moveTo(cx - Math.cos(rad) * len, cy - Math.sin(rad) * len);
- ctx.lineTo(cx + Math.cos(rad) * len, cy + Math.sin(rad) * len);
- ctx.stroke();
-
- const absDeg = Math.abs(Math.round(angleDeg));
- ctx.font = 'bold 42px sans-serif';
- ctx.fillStyle = '#ffffff';
- ctx.strokeStyle = 'rgba(0,0,0,0.8)';
- ctx.lineWidth = 6;
- ctx.textAlign = 'left';
- ctx.strokeText(`${absDeg}°`, 30, cy - 12);
- ctx.fillText(`${absDeg}°`, 30, cy - 12);
-
- ctx.textAlign = 'right';
- ctx.strokeText(`${absDeg}°`, W - 30, cy - 12);
- ctx.fillText(`${absDeg}°`, W - 30, cy - 12);
- }
-
- function drawSideOverlay() {
- const s = state.side;
- ctx.strokeStyle = '#0ea5e9';
- ctx.lineWidth = 5;
- ctx.beginPath(); ctx.moveTo(s.centerX, 0); ctx.lineTo(s.centerX, H); ctx.stroke();
- ctx.beginPath(); ctx.moveTo(0, s.pelvisRefY); ctx.lineTo(W, s.pelvisRefY); ctx.stroke();
-
- drawTiltedLine(s.centerX, s.pelvisRefY, s.pelvisTiltAngle, '#facc15');
-
- ctx.strokeStyle = '#facc15';
- ctx.lineWidth = 6;
- ctx.beginPath();
- ctx.moveTo(s.ankle.x, s.ankle.y);
- ctx.lineTo(s.knee.x, s.knee.y);
- ctx.lineTo(s.pelvis.x, s.pelvis.y);
- ctx.lineTo(s.shoulder.x, s.shoulder.y);
- const dx = s.ear.x - s.shoulder.x;
- const dy = s.ear.y - s.shoulder.y;
- ctx.lineTo(s.shoulder.x + dx * 3.5, s.shoulder.y + dy * 3.5);
- ctx.stroke();
-
- const headAngleDeg = Math.round(Math.atan2(Math.abs(dx), Math.abs(dy)) * 180 / Math.PI);
- ctx.font = 'bold 44px sans-serif';
- ctx.fillStyle = '#ffffff';
- ctx.strokeStyle = 'rgba(0,0,0,0.8)';
- ctx.lineWidth = 6;
- ctx.textAlign = 'center';
- ctx.strokeText(`${headAngleDeg}°`, s.shoulder.x - 45, s.ear.y - 45);
- ctx.fillText(`${headAngleDeg}°`, s.shoulder.x - 45, s.ear.y - 45);
-
- const v1x = s.knee.x - s.pelvis.x, v1y = s.knee.y - s.pelvis.y;
- const v2x = s.shoulder.x - s.pelvis.x, v2y = s.shoulder.y - s.pelvis.y;
- const dot = v1x * v2x + v1y * v2y;
- const mag = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
- if (mag > 0) {
- const bendDeg = Math.round(180 - (Math.acos(Math.max(-1, Math.min(1, dot / mag))) * 180 / Math.PI));
- ctx.font = 'bold 30px sans-serif';
- ctx.strokeText(`体幹屈曲 ${bendDeg}°`, s.pelvis.x + 125, s.pelvis.y - 20);
- ctx.fillText(`体幹屈曲 ${bendDeg}°`, s.pelvis.x + 125, s.pelvis.y - 20);
- }
- }
-
- function drawThreePointAngle() {
- const { a, b, c } = state.threePoint;
- ctx.strokeStyle = '#fb923c';
- ctx.lineWidth = 5;
- ctx.beginPath();
- ctx.moveTo(a.x, a.y);
- ctx.lineTo(b.x, b.y);
- ctx.lineTo(c.x, c.y);
- ctx.stroke();
-
- const angA = Math.atan2(a.y - b.y, a.x - b.x);
- const angC = Math.atan2(c.y - b.y, c.x - b.x);
- let diff = angC - angA;
- while (diff <= -Math.PI) diff += Math.PI * 2;
- while (diff > Math.PI) diff -= Math.PI * 2;
-
- const deg = Math.round(Math.abs(diff) * 180 / Math.PI);
-
- ctx.beginPath();
- ctx.moveTo(b.x, b.y);
- ctx.arc(b.x, b.y, 55, angA, angC, diff < 0);
- ctx.closePath();
- ctx.fillStyle = 'rgba(251, 146, 60, 0.28)';
- ctx.fill();
- ctx.lineWidth = 3;
- ctx.stroke();
-
- const midAng = angA + diff / 2;
- const tx = b.x + Math.cos(midAng) * 85;
- const ty = b.y + Math.sin(midAng) * 85;
- ctx.font = 'bold 36px sans-serif';
- ctx.fillStyle = '#fde047';
- ctx.strokeStyle = 'rgba(0,0,0,0.85)';
- ctx.lineWidth = 6;
- ctx.textAlign = 'center';
- ctx.strokeText(`${deg}°`, tx, ty);
- ctx.fillText(`${deg}°`, tx, ty);
- }
-
- function getCanvasCoords(e) {
- const rect = canvas.getBoundingClientRect();
- const clientX = e.touches ? e.touches[0].clientX : e.clientX;
- const clientY = e.touches ? e.touches[0].clientY : e.clientY;
- return {
- x: (clientX - rect.left) * (W / rect.width),
- y: (clientY - rect.top) * (H / rect.height)
- };
- }
-
- canvas.addEventListener('pointerdown', (e) => {
- const pos = getCanvasCoords(e);
- const handles = getHandles();
- let closest = null;
- let minDist = 48;
- handles.forEach(h => {
- const d = Math.hypot(pos.x - h.x, pos.y - h.y);
- if (d < minDist) { minDist = d; closest = h.id; }
- });
-
- if (closest) {
- draggingPoint = closest;
- draggingYellowId = null;
- return;
- }
-
- // 黄色い水平線のドラッグ判定
- const hitYellow = findHitYellowLine(pos.y);
- if (hitYellow) {
- selectedYellowId = hitYellow.id;
- draggingYellowId = hitYellow.id;
- yellowDragOffsetY = pos.y - hitYellow.y;
- updateHint();
- draw();
- }
- });
-
- window.addEventListener('pointermove', (e) => {
- const pos = getCanvasCoords(e);
-
- if (draggingYellowId !== null) {
- const target = yellowLines.find(l => l.id === draggingYellowId);
- if (target) {
- const nextY = pos.y - yellowDragOffsetY;
- target.y = Math.max(0, Math.min(H, nextY));
- updateHint();
- draw();
- }
- return;
- }
-
- if (!draggingPoint) return;
-
- if (draggingPoint.startsWith('tp_')) {
- const key = draggingPoint.replace('tp_', '');
- state.threePoint[key] = { x: pos.x, y: pos.y };
- draw();
- return;
- }
- if (mode === 'rear') {
- const r = state.rear;
- if (draggingPoint === 'centerX') r.centerX = pos.x;
- if (draggingPoint === 'shoulderY') r.shoulderY = pos.y;
- if (draggingPoint === 'pelvisY') r.pelvisY = pos.y;
- if (draggingPoint === 'shoulderAngle') {
- r.shoulderAngle = Math.atan2(pos.y - r.shoulderY, pos.x - r.centerX) * 180 / Math.PI;
- }
- if (draggingPoint === 'pelvisAngle') {
- r.pelvisAngle = Math.atan2(pos.y - r.pelvisY, pos.x - r.centerX) * 180 / Math.PI;
- }
- } else {
- const s = state.side;
- if (draggingPoint === 'sideCenterX') s.centerX = pos.x;
- if (draggingPoint === 'pelvisRefY') s.pelvisRefY = pos.y;
- if (draggingPoint === 'pelvisTiltAngle') {
- s.pelvisTiltAngle = Math.atan2(pos.y - s.pelvisRefY, pos.x - s.centerX) * 180 / Math.PI;
- }
- if (['ear', 'shoulder', 'pelvis', 'knee', 'ankle'].includes(draggingPoint)) {
- s[draggingPoint] = { x: pos.x, y: pos.y };
- }
- }
- draw();
- });
-
- window.addEventListener('pointerup', () => {
- draggingPoint = null;
- draggingYellowId = null;
- });
-
- function loadFile(e) {
- const file = e.target.files[0];
- if (!file) return;
- const reader = new FileReader();
- reader.onload = (ev) => {
- const img = new Image();
- img.onload = () => { bgImage = img; draw(); };
+ ctx.drawImage(bgImage, (W - iw) / 2, (H - ih)
