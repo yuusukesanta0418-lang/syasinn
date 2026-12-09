@@ -306,4 +306,392 @@
  const ih = bgImage.height * scale;
  ctx.fillStyle = '#000';
  ctx.fillRect(0, 0, W, H);
- ctx.drawImage(bgImage, (W - iw) / 2, (H - ih)
+ ctx.drawImage(bgImage, (W - iw) / 2, (H - ih) / 2, iw, ih);
+ } else {
+ ctx.fillStyle = '#f3f4f6';
+ ctx.fillRect(0, 0, W, H);
+ ctx.strokeStyle = '#d1d5db';
+ ctx.lineWidth = 1;
+ for (let x = 100; x < W - 100; x += 35) {
+ ctx.beginPath(); ctx.moveTo(x, 120); ctx.lineTo(x, H - 120); ctx.stroke();
+ }
+ for (let y = 120; y < H - 120; y += 35) {
+ ctx.beginPath(); ctx.moveTo(100, y); ctx.lineTo(W - 100, y); ctx.stroke();
+ }
+ ctx.fillStyle = '#6b7280';
+ ctx.font = 'bold 28px sans-serif';
+ ctx.textAlign = 'center';
+ ctx.fillText('「カメラ撮影」または「写真読込」を選択', W / 2, H / 2);
+ }
+
+ // 日付バッジ
+ ctx.fillStyle = '#fde047';
+ ctx.fillRect(W - 220, 40, 180, 44);
+ ctx.fillStyle = '#111827';
+ ctx.font = 'bold 24px sans-serif';
+ ctx.textAlign = 'center';
+ ctx.fillText(getTodayString(), W - 130, 70);
+
+ if (mode === 'rear') {
+ drawRearOverlay();
+ } else {
+ drawSideOverlay();
+ }
+
+ if (angleToolEnabled) {
+ drawThreePointAngle();
+ }
+
+ if (!hideHandles) {
+ const handles = getHandles();
+ handles.forEach(h => {
+ const isTp = h.id.startsWith('tp_');
+ ctx.beginPath();
+ ctx.arc(h.x, h.y, 16, 0, Math.PI * 2);
+ ctx.fillStyle = isTp ? 'rgba(251, 146, 60, 0.95)' : 'rgba(255, 255, 255, 0.9)';
+ ctx.fill();
+ ctx.lineWidth = 3;
+ ctx.strokeStyle = '#111827';
+ ctx.stroke();
+
+ if (isTp) {
+ const label = h.id === 'tp_a' ? 'A' : h.id === 'tp_b' ? 'B' : 'C';
+ ctx.fillStyle = '#111827';
+ ctx.font = 'bold 18px sans-serif';
+ ctx.textAlign = 'center';
+ ctx.textBaseline = 'middle';
+ ctx.fillText(label, h.x, h.y);
+ ctx.textBaseline = 'alphabetic';
+ }
+ });
+ }
+ }
+
+ function drawRearOverlay() {
+ const r = state.rear;
+ ctx.strokeStyle = '#0ea5e9';
+ ctx.lineWidth = 5;
+ ctx.beginPath(); ctx.moveTo(r.centerX, 0); ctx.lineTo(r.centerX, H); ctx.stroke();
+ ctx.beginPath(); ctx.moveTo(0, r.shoulderY); ctx.lineTo(W, r.shoulderY); ctx.stroke();
+ ctx.beginPath(); ctx.moveTo(0, r.pelvisY); ctx.lineTo(W, r.pelvisY); ctx.stroke();
+
+ drawTiltedLine(r.centerX, r.shoulderY, r.shoulderAngle, '#facc15');
+ drawTiltedLine(r.centerX, r.pelvisY, r.pelvisAngle, '#facc15');
+ }
+
+ function drawTiltedLine(cx, cy, angleDeg, color) {
+ const rad = angleDeg * Math.PI / 180;
+ const len = W * 1.2;
+ ctx.strokeStyle = color;
+ ctx.lineWidth = 6;
+ ctx.beginPath();
+ ctx.moveTo(cx - Math.cos(rad) * len, cy - Math.sin(rad) * len);
+ ctx.lineTo(cx + Math.cos(rad) * len, cy + Math.sin(rad) * len);
+ ctx.stroke();
+
+ const absDeg = Math.abs(Math.round(angleDeg));
+ ctx.font = 'bold 42px sans-serif';
+ ctx.fillStyle = '#ffffff';
+ ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+ ctx.lineWidth = 6;
+ ctx.textAlign = 'left';
+ ctx.strokeText(`${absDeg}°`, 30, cy - 12);
+ ctx.fillText(`${absDeg}°`, 30, cy - 12);
+
+ ctx.textAlign = 'right';
+ ctx.strokeText(`${absDeg}°`, W - 30, cy - 12);
+ ctx.fillText(`${absDeg}°`, W - 30, cy - 12);
+ }
+
+ function drawSideOverlay() {
+ const s = state.side;
+ ctx.strokeStyle = '#0ea5e9';
+ ctx.lineWidth = 5;
+ ctx.beginPath(); ctx.moveTo(s.centerX, 0); ctx.lineTo(s.centerX, H); ctx.stroke();
+ ctx.beginPath(); ctx.moveTo(0, s.pelvisRefY); ctx.lineTo(W, s.pelvisRefY); ctx.stroke();
+
+ drawTiltedLine(s.centerX, s.pelvisRefY, s.pelvisTiltAngle, '#facc15');
+
+ ctx.strokeStyle = '#facc15';
+ ctx.lineWidth = 6;
+ ctx.beginPath();
+ ctx.moveTo(s.ankle.x, s.ankle.y);
+ ctx.lineTo(s.knee.x, s.knee.y);
+ ctx.lineTo(s.pelvis.x, s.pelvis.y);
+ ctx.lineTo(s.shoulder.x, s.shoulder.y);
+ const dx = s.ear.x - s.shoulder.x;
+ const dy = s.ear.y - s.shoulder.y;
+ ctx.lineTo(s.shoulder.x + dx * 3.5, s.shoulder.y + dy * 3.5);
+ ctx.stroke();
+
+ const headAngleDeg = Math.round(Math.atan2(Math.abs(dx), Math.abs(dy)) * 180 / Math.PI);
+ ctx.font = 'bold 44px sans-serif';
+ ctx.fillStyle = '#ffffff';
+ ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+ ctx.lineWidth = 6;
+ ctx.textAlign = 'center';
+ ctx.strokeText(`${headAngleDeg}°`, s.shoulder.x - 45, s.ear.y - 45);
+ ctx.fillText(`${headAngleDeg}°`, s.shoulder.x - 45, s.ear.y - 45);
+
+ const v1x = s.knee.x - s.pelvis.x, v1y = s.knee.y - s.pelvis.y;
+ const v2x = s.shoulder.x - s.pelvis.x, v2y = s.shoulder.y - s.pelvis.y;
+ const dot = v1x * v2x + v1y * v2y;
+ const mag = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
+ if (mag > 0) {
+ const bendDeg = Math.round(180 - (Math.acos(Math.max(-1, Math.min(1, dot / mag))) * 180 / Math.PI));
+ ctx.font = 'bold 30px sans-serif';
+ ctx.strokeText(`体幹屈曲 ${bendDeg}°`, s.pelvis.x + 125, s.pelvis.y - 20);
+ ctx.fillText(`体幹屈曲 ${bendDeg}°`, s.pelvis.x + 125, s.pelvis.y - 20);
+ }
+ }
+
+ function drawThreePointAngle() {
+ const { a, b, c } = state.threePoint;
+ ctx.strokeStyle = '#fb923c';
+ ctx.lineWidth = 5;
+ ctx.beginPath();
+ ctx.moveTo(a.x, a.y);
+ ctx.lineTo(b.x, b.y);
+ ctx.lineTo(c.x, c.y);
+ ctx.stroke();
+
+ const angA = Math.atan2(a.y - b.y, a.x - b.x);
+ const angC = Math.atan2(c.y - b.y, c.x - b.x);
+ let diff = angC - angA;
+ while (diff <= -Math.PI) diff += Math.PI * 2;
+ while (diff > Math.PI) diff -= Math.PI * 2;
+
+ const deg = Math.round(Math.abs(diff) * 180 / Math.PI);
+
+ ctx.beginPath();
+ ctx.moveTo(b.x, b.y);
+ ctx.arc(b.x, b.y, 55, angA, angC, diff < 0);
+ ctx.closePath();
+ ctx.fillStyle = 'rgba(251, 146, 60, 0.28)';
+ ctx.fill();
+ ctx.lineWidth = 3;
+ ctx.stroke();
+
+ const midAng = angA + diff / 2;
+ const tx = b.x + Math.cos(midAng) * 85;
+ const ty = b.y + Math.sin(midAng) * 85;
+ ctx.font = 'bold 36px sans-serif';
+ ctx.fillStyle = '#fde047';
+ ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+ ctx.lineWidth = 6;
+ ctx.textAlign = 'center';
+ ctx.strokeText(`${deg}°`, tx, ty);
+ ctx.fillText(`${deg}°`, tx, ty);
+ }
+
+ function getCanvasCoords(e) {
+ const rect = canvas.getBoundingClientRect();
+ const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+ const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+ // object-fit: contain で表示されている実際の描画枠を算出
+ const canvasRatio = W / H;
+ const rectRatio = rect.width / rect.height;
+ let drawW = rect.width;
+ let drawH = rect.height;
+ let offsetX = 0;
+ let offsetY = 0;
+
+ if (rectRatio > canvasRatio) {
+ drawW = rect.height * canvasRatio;
+ offsetX = (rect.width - drawW) / 2;
+ } else {
+ drawH = rect.width / canvasRatio;
+ offsetY = (rect.height - drawH) / 2;
+ }
+
+ return {
+ x: ((clientX - rect.left - offsetX) / drawW) * W,
+ y: ((clientY - rect.top - offsetY) / drawH) * H
+ };
+ }
+
+ canvas.addEventListener('pointerdown', (e) => {
+ const pos = getCanvasCoords(e);
+ const handles = getHandles();
+ let closest = null;
+ let minDist = 48;
+ handles.forEach(h => {
+ const d = Math.hypot(pos.x - h.x, pos.y - h.y);
+ if (d < minDist) { minDist = d; closest = h.id; }
+ });
+
+ if (closest) {
+ draggingPoint = closest;
+ draggingYellowLine = null;
+ return;
+ }
+
+ // 後ろ向きモードの黄色い横線（肩・骨盤）を上下ドラッグ
+ const hitYellow = hitTestRearYellowLine(pos);
+ if (hitYellow) {
+ draggingYellowLine = hitYellow.type;
+ yellowDragOffsetY = hitYellow.offsetY;
+ }
+ });
+
+ window.addEventListener('pointermove', (e) => {
+ const pos = getCanvasCoords(e);
+
+ if (draggingYellowLine && mode === 'rear') {
+ const nextY = Math.max(0, Math.min(H, pos.y - yellowDragOffsetY));
+ if (draggingYellowLine === 'shoulder') {
+ state.rear.shoulderY = nextY;
+ } else if (draggingYellowLine === 'pelvis') {
+ state.rear.pelvisY = nextY;
+ }
+ draw();
+ return;
+ }
+
+ if (!draggingPoint) return;
+
+ if (draggingPoint.startsWith('tp_')) {
+ const key = draggingPoint.replace('tp_', '');
+ state.threePoint[key] = { x: pos.x, y: pos.y };
+ draw();
+ return;
+ }
+ if (mode === 'rear') {
+ const r = state.rear;
+ if (draggingPoint === 'centerX') r.centerX = pos.x;
+ if (draggingPoint === 'shoulderY') r.shoulderY = pos.y;
+ if (draggingPoint === 'pelvisY') r.pelvisY = pos.y;
+ if (draggingPoint === 'shoulderAngle') {
+ r.shoulderAngle = Math.atan2(pos.y - r.shoulderY, pos.x - r.centerX) * 180 / Math.PI;
+ }
+ if (draggingPoint === 'pelvisAngle') {
+ r.pelvisAngle = Math.atan2(pos.y - r.pelvisY, pos.x - r.centerX) * 180 / Math.PI;
+ }
+ } else {
+ const s = state.side;
+ if (draggingPoint === 'sideCenterX') s.centerX = pos.x;
+ if (draggingPoint === 'pelvisRefY') s.pelvisRefY = pos.y;
+ if (draggingPoint === 'pelvisTiltAngle') {
+ s.pelvisTiltAngle = Math.atan2(pos.y - s.pelvisRefY, pos.x - s.centerX) * 180 / Math.PI;
+ }
+ if (['ear', 'shoulder', 'pelvis', 'knee', 'ankle'].includes(draggingPoint)) {
+ s[draggingPoint] = { x: pos.x, y: pos.y };
+ }
+ }
+ draw();
+ });
+
+ window.addEventListener('pointerup', () => {
+ draggingPoint = null;
+ draggingYellowLine = null;
+ });
+
+ function loadFile(e) {
+ const file = e.target.files[0];
+ if (!file) return;
+ const reader = new FileReader();
+ reader.onload = (ev) => {
+ const img = new Image();
+ img.onload = () => { bgImage = img; draw(); };
+ img.src = ev.target.result;
+ };
+ reader.readAsDataURL(file);
+ }
+
+ async function startCamera() {
+ const camView = document.getElementById('cameraView');
+ const video = document.getElementById('video');
+ try {
+ if (stream) stream.getTracks().forEach(t => t.stop());
+ stream = await navigator.mediaDevices.getUserMedia({
+ video: { facingMode: facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
+ audio: false
+ });
+ video.srcObject = stream;
+ camView.style.display = 'flex';
+ } catch (err) {
+ alert('カメラを起動できませんでした。Safariのカメラ権限を許可するか、「写真読込」をご利用ください。');
+ }
+ }
+
+ function switchCamera() {
+ facingMode = facingMode === 'environment' ? 'user' : 'environment';
+ startCamera();
+ }
+
+ function closeCamera() {
+ if (stream) stream.getTracks().forEach(t => t.stop());
+ document.getElementById('cameraView').style.display = 'none';
+ }
+
+ function takePhoto() {
+ const video = document.getElementById('video');
+ const tempCanvas = document.createElement('canvas');
+ tempCanvas.width = video.videoWidth;
+ tempCanvas.height = video.videoHeight;
+ tempCanvas.getContext('2d').drawImage(video, 0, 0);
+ const img = new Image();
+ img.onload = () => { bgImage = img; closeCamera(); draw(); };
+ img.src = tempCanvas.toDataURL('image/jpeg', 0.92);
+ }
+
+ function exportCleanDataUrl() {
+ draw(true);
+ const url = canvas.toDataURL('image/png');
+ draw(false);
+ return url;
+ }
+
+ function downloadImage() {
+ const link = document.createElement('a');
+ link.download = `posture_${mode}_${getTodayString()}.png`;
+ link.href = exportCleanDataUrl();
+ link.click();
+ }
+
+ function saveAsBefore() {
+ beforeDataUrl = exportCleanDataUrl();
+ document.getElementById('slotBefore').innerHTML = `<span class="slot-label">BEFORE（施術前）</span><img src="${beforeDataUrl}" />`;
+ alert('現在の画面を「BEFORE（施術前）」に登録しました');
+ }
+
+ function saveAsAfter() {
+ afterDataUrl = exportCleanDataUrl();
+ document.getElementById('slotAfter').innerHTML = `<span class="slot-label">AFTER（施術後）</span><img src="${afterDataUrl}" />`;
+ alert('現在の画面を「AFTER（施術後）」に登録しました');
+ }
+
+ function openCompare() { document.getElementById('compareModal').style.display = 'flex'; }
+ function closeCompare() { document.getElementById('compareModal').style.display = 'none'; }
+
+ function downloadCompareImage() {
+ if (!beforeDataUrl || !afterDataUrl) {
+ alert('BEFOREとAFTERの両方を登録してください');
+ return;
+ }
+ const compCanvas = document.createElement('canvas');
+ compCanvas.width = W * 2;
+ compCanvas.height = H;
+ const cctx = compCanvas.getContext('2d');
+ const img1 = new Image();
+ const img2 = new Image();
+ img1.onload = () => {
+ cctx.drawImage(img1, 0, 0, W, H);
+ img2.onload = () => {
+ cctx.drawImage(img2, W, 0, W, H);
+ const link = document.createElement('a');
+ link.download = `compare_${getTodayString()}.png`;
+ link.href = compCanvas.toDataURL('image/png');
+ link.click();
+ };
+ img2.src = afterDataUrl;
+ };
+ img1.src = beforeDataUrl;
+ }
+
+ updateHint();
+ draw();
+</script>
+</body>
+</html>
